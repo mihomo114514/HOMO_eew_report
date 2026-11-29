@@ -116,9 +116,9 @@ td.r, th.r { text-align: right; }
 .shake-card h2 { font-size: 14px; margin: 0 0 2px; }
 .shake-card .desc { font-size: 12px; color: var(--text-muted); margin: 0 0 6px; }
 .shake-card svg { width: 100%; height: auto; display: block; }
-.shake-town { stroke: var(--shake-border); stroke-width: 0.25; }
-.shake-cross { stroke: #e11d48; stroke-width: 1.6; stroke-linecap: round; fill: none; }
-.shake-star { fill: #fbbf24; stroke: #111; stroke-width: 0.6; }
+.shake-town { stroke: var(--shake-border); stroke-width: calc(0.25px * var(--z, 1)); }
+.shake-cross { stroke: #e11d48; stroke-width: calc(1.6px * var(--z, 1)); stroke-linecap: round; fill: none; }
+.shake-star { fill: #fbbf24; stroke: #111; stroke-width: calc(0.6px * var(--z, 1)); }
 .shake-legend { flex-wrap: wrap; }
 .shake-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -2px; border: 1px solid var(--border); }
 .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }

@@ -187,6 +187,9 @@ const INTENSITY_COLORS = { 1: '#0047AB', 2: '#00ACEB', 3: '#00FF00', 4: '#FFFF00
 // 中央氣象署 2020 新制 5 弱以上的 PGV 下限（cm/s）
 const CWA_PGV_THRESHOLDS = [[140, '7'], [80, '6強'], [50, '6弱'], [30, '5強'], [15, '5弱']];
 const SHAKE_COVER_QUANTILE = 0.95;
+// 震度圖放大：有震度範圍外留的邊（範圍長邊的比例），以及最小範圍（全島寬的比例：只有一兩個鄉鎮時不會放大到看不出在哪）
+const SHAKE_ZOOM_PAD = 0.15;
+const SHAKE_ZOOM_MIN = 0.35;
 // 實測圖照原始數值畫，不設門檻濾值（2026-11-29 使用者：保持數據真實）。
 // 唯一例外是確定是假資料的站：開發初期手動測試時打進去的數值，不是儀器讀數。逐場逐站列出，不用規則猜。
 const FAKE_PEAKS = {
@@ -245,7 +248,7 @@ async function renderShakeCompare(ev, fin, st) {
   const labels = [];
   if (est) {
     const m = new Map(est.towns.map((ti, i) => [ti, predictedLabel(est.pga[i], est.pgv[i])]));
-    labels.push({ title: '預估（GMM）', sub: `最終報 M${fix(fin.magnitude)}・${fix(fin.depth, 0)} km`, of: (i) => m.get(i) });
+    labels.push({ title: '預估（GMM）', frame: true, sub: `最終報 M${fix(fin.magnitude)}・${fix(fin.depth, 0)} km`, of: (i) => m.get(i) });
   }
   if (peaks.length) {
     const pts = peaks.map((x) => ({ lat: x.s.lat, lng: x.s.lon, v: Math.log10(x.pga) }));
@@ -258,22 +261,47 @@ async function renderShakeCompare(ev, fin, st) {
     const pts = cwa.map(([lat, lng, l]) => ({ lat, lng, v: INTENSITY_ORDER.indexOf(String(l)) }));
     const radius = coverRadius(pts);
     radii.push(`中央氣象署 ${fix(radius)} km`);
-    labels.push({ title: '中央氣象署報告', sub: `${cwa.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : INTENSITY_ORDER[Math.round(v)]; } });
+    labels.push({ title: '中央氣象署報告', frame: true, sub: `${cwa.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : INTENSITY_ORDER[Math.round(v)]; } });
   }
   const paths = tw.map((t) => t.p.map((ring) => ring.map(([lng, lat], k) => { const [x, y] = shakeProj(lng, lat); return `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`; }).join('') + 'Z').join(''));
-  const [x0, y0] = shakeProj(119.95, 25.4); const [x1, y1] = shakeProj(122.1, 21.85);
+  const [fx0, fy0] = shakeProj(119.95, 25.4); const [fx1, fy1] = shakeProj(122.1, 21.85);
+  // 小地震只有一角有震度：三張圖用同一個放大範圍＝報告或預估有上色的鄉鎮＋兩個震央，外加一圈邊，維持全島的長寬比。
+  // P-Alert 實測不參與決定範圍：雜訊站常年就有 1 級，會把範圍撐成整個島（圖上照畫，只是可能在框外）
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  const grow = (x, y) => { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); };
+  const framing = labels.filter((L) => L.frame);
+  tw.forEach((t, i) => {
+    if (!framing.some((L) => { const l = L.of(i); return l && l !== '0'; })) return;
+    for (const ring of t.p) for (const [lng, lat] of ring) grow(...shakeProj(lng, lat));
+  });
+  if (Number.isFinite(fin.lat)) grow(...shakeProj(fin.lng, fin.lat));
+  if (ev.truth) grow(...shakeProj(ev.truth.lng, ev.truth.lat));
+  let [x0, y0, x1, y1] = [fx0, fy0, fx1, fy1];
+  if (Number.isFinite(box[0])) {
+    const pad = SHAKE_ZOOM_PAD * Math.max(box[2] - box[0], box[3] - box[1], SHAKE_ZOOM_MIN * (fx1 - fx0));
+    const aspect = (fy1 - fy0) / (fx1 - fx0);
+    let w = box[2] - box[0] + 2 * pad; let h = box[3] - box[1] + 2 * pad;
+    if (h / w < aspect) h = w * aspect; else w = h / aspect;
+    if (w < fx1 - fx0) {
+      // 置中後推回全島範圍內
+      const cx = Math.min(Math.max((box[0] + box[2]) / 2, fx0 + w / 2), fx1 - w / 2);
+      const cy = Math.min(Math.max((box[1] + box[3]) / 2, fy0 + h / 2), fy1 - h / 2);
+      [x0, y0, x1, y1] = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+    }
+  }
+  const zoom = (x1 - x0) / (fx1 - fx0); // 標記與線寬跟著縮，放大後看起來一樣粗
   const cross = (lat, lng, cls) => {
-    const [x, y] = shakeProj(lng, lat); const r = 4;
+    const [x, y] = shakeProj(lng, lat); const r = 4 * zoom;
     return svg('path', { class: cls, d: `M${x - r},${y - r}L${x + r},${y + r}M${x + r},${y - r}L${x - r},${y + r}` });
   };
   const star = (lat, lng) => {
     const [x, y] = shakeProj(lng, lat);
-    const p = Array.from({ length: 10 }, (_, k) => { const a = -Math.PI / 2 + k * Math.PI / 5; const rr = k % 2 ? 2.4 : 6; return `${(x + rr * Math.cos(a)).toFixed(1)},${(y + rr * Math.sin(a)).toFixed(1)}`; });
+    const p = Array.from({ length: 10 }, (_, k) => { const a = -Math.PI / 2 + k * Math.PI / 5; const rr = (k % 2 ? 2.4 : 6) * zoom; return `${(x + rr * Math.cos(a)).toFixed(2)},${(y + rr * Math.sin(a)).toFixed(2)}`; });
     return svg('polygon', { class: 'shake-star', points: p.join(' ') });
   };
   const grid = el('div', { class: 'shake-grid' });
   for (const L of labels) {
-    const root = svg('svg', { viewBox: `${x0.toFixed(0)} ${y0.toFixed(0)} ${(x1 - x0).toFixed(0)} ${(y1 - y0).toFixed(0)}`, role: 'img' });
+    const root = svg('svg', { viewBox: `${x0.toFixed(1)} ${y0.toFixed(1)} ${(x1 - x0).toFixed(1)} ${(y1 - y0).toFixed(1)}`, role: 'img', style: `--z:${zoom.toFixed(3)}` });
     tw.forEach((t, i) => {
       if (!main.includes(t) && !(t.c && t.c[0] > 21.8 && t.c[0] < 25.5 && t.c[1] > 119.9 && t.c[1] < 122.2)) return;
       const l = L.of(i);

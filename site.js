@@ -180,13 +180,17 @@ function intensityOf(pga) {
 // - 預估：Core 上傳時用最終報的震源與規模、GMM 算好各鄉鎮代表點的 PGA／PGV（estimate）；中央氣象署新制：4 級以下看 PGA、5 弱以上看 PGV
 // - P-Alert 實測：這個事件各站的最大 PGA（peaks，只有屬於這個事件的站），log PGA 依距離平方反比內插到鄉鎮代表點
 // - 中央氣象署：報告列出的測站震度（truth.stations），震度級依距離平方反比內插
-// 「太遠」的距離從各自的站推：這批站彼此最近距離（站距）的第 95 百分位。P-Alert 站密、半徑小；中央氣象署報告站稀、半徑大
+// 「太遠」的距離：P-Alert 從這批站推（彼此最近距離的第 95 百分位，站密、半徑小）；
+// 中央氣象署固定 CWA_COVER_KM（報告只列有震度的站、通常十幾二十站，第 95 百分位＝最孤立那站的距離，
+// 2026-12-14 09:23 東部海域 19 站被彰化一站撐到 64 km、塗滿 200 個鄉鎮）
 const INTENSITY_ORDER = ['0', '1', '2', '3', '4', '5弱', '5強', '6弱', '6強', '7'];
 // 震度顏色：跟程式的震度圖示同一組（static/震度圖案新）
 const INTENSITY_COLORS = { 1: '#0047AB', 2: '#00ACEB', 3: '#00FF00', 4: '#FFFF00', '5弱': '#D66B00', '5強': '#C23000', '6弱': '#990000', '6強': '#AD006E', 7: '#6500A8' };
 // 中央氣象署 2020 新制 5 弱以上的 PGV 下限（cm/s）
 const CWA_PGV_THRESHOLDS = [[140, '7'], [80, '6強'], [50, '6弱'], [30, '5強'], [15, '5弱']];
 const SHAKE_COVER_QUANTILE = 0.95;
+// 中央氣象署報告：離最近測站超過這個距離的鄉鎮不上色（2026-12-19 使用者給的參考網站規則）
+const CWA_COVER_KM = 35;
 // 震度圖放大：有震度範圍外留的邊（範圍長邊的比例），以及最小範圍（全島寬的比例：只有一兩個鄉鎮時不會放大到看不出在哪）
 const SHAKE_ZOOM_PAD = 0.15;
 const SHAKE_ZOOM_MIN = 0.35;
@@ -254,13 +258,13 @@ async function renderShakeCompare(ev, fin, st) {
     const pts = peaks.map((x) => ({ lat: x.s.lat, lng: x.s.lon, v: Math.log10(x.pga) }));
     const radius = coverRadius(pts);
     if (fake.size) radii.push(`排除 ${fake.size} 站測試假資料`);
-    radii.push(`P-Alert ${fix(radius)} km`);
+    radii.push(`P-Alert ${fix(radius)} km（站距的第 95 百分位）`);
     labels.push({ title: 'P-Alert 實測', sub: `${peaks.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : intensityOf(10 ** v); } });
   }
   if (cwa.length) {
     const pts = cwa.map(([lat, lng, l]) => ({ lat, lng, v: INTENSITY_ORDER.indexOf(String(l)) }));
-    const radius = coverRadius(pts);
-    radii.push(`中央氣象署 ${fix(radius)} km`);
+    const radius = CWA_COVER_KM;
+    radii.push(`中央氣象署 ${fix(radius, 0)} km`);
     labels.push({ title: '中央氣象署報告', frame: true, sub: `${cwa.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : INTENSITY_ORDER[Math.round(v)]; } });
   }
   const paths = tw.map((t) => t.p.map((ring) => ring.map(([lng, lat], k) => { const [x, y] = shakeProj(lng, lat); return `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`; }).join('') + 'Z').join(''));
@@ -319,7 +323,7 @@ async function renderShakeCompare(ev, fin, st) {
     el('span', { class: 'key', text: '× 推算震央' }), ev.truth ? el('span', { class: 'key', text: '★ 中央氣象署震央' }) : null);
   host.replaceChildren(
     el('h2', { style: 'font-size:16px;margin:0 0 6px', text: '震度對比' }),
-    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}：各自站距的第 95 百分位）。預估：用最終報的震源與規模，由 ExpTech YuYu1015 的地動模型（GMM）算出，只是推算。` }),
+    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由 ExpTech YuYu1015 的地動模型（GMM）算出，只是推算。` }),
     legend, grid);
   host.hidden = false;
 }

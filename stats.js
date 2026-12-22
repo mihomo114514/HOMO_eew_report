@@ -16,14 +16,12 @@ async function loadEvents(year) {
     const list = ((await getJson(`data/${y}/index.json`)) || []).filter((e) => e.truth && !e.hidden && e.label !== 'fake');
     const missing = list.filter((e) => !eventCache.has(e.eventId));
     let done = 0;
-    // 一次抓 8 個
-    for (let i = 0; i < missing.length; i += 8) {
-      await Promise.all(missing.slice(i, i + 8).map(async (e) => {
-        try { eventCache.set(e.eventId, await getJson(`data/${y}/${e.eventId}.json`)); } catch { eventCache.set(e.eventId, null); }
-        done += 1;
-      }));
+    // 一起抓，瀏覽器自己會排隊：269 場約 1.5 秒（一批 8 個要等每批最慢的那個，3～10 秒）
+    await Promise.all(missing.map(async (e) => {
+      try { eventCache.set(e.eventId, await getJson(`data/${y}/${e.eventId}.json`)); } catch { eventCache.set(e.eventId, null); }
+      done += 1;
       document.getElementById('status').textContent = `讀取 ${y} 年事件 ${done}/${missing.length}…`;
-    }
+    }));
     for (const e of list) { const ev = eventCache.get(e.eventId); if (ev) out.push({ ...ev, year: y }); }
   }
   return out;

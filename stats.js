@@ -5,26 +5,44 @@
 const q = (arr, p) => { const s = arr.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : NaN; };
 const pct = (n, d) => (d ? `${Math.round(n / d * 100)}%` : '—');
 const SLICES = [5, 10, 20, 30];
+// 同時抓幾場：269 場 8 個要 3～10 秒，16 個約 1.7 秒，再多也不會更快；全部一起抓時 GitHub 偶爾會漏回幾個
+const LOAD_AT_ONCE = 16;
+// 一場抓不到時總共試幾次、第一次隔多久再試（毫秒，之後加倍）
+const LOAD_TRIES = 4;
+const LOAD_RETRY_MS = 400;
 const eventCache = new Map();
 let years = [];
 let coast = null;
 
+async function getAgain(path) {
+  for (let i = 1; ; i += 1) {
+    try { return await getJson(path); } catch (e) { if (i >= LOAD_TRIES) throw e; }
+    await new Promise((done) => setTimeout(done, LOAD_RETRY_MS * 2 ** (i - 1)));
+  }
+}
+
+/** 回傳事件，和試了幾次還是抓不到的場數（不記起來，換個篩選就會再試） */
 async function loadEvents(year) {
   const ys = year ? [year] : years;
   const out = [];
+  const left = () => year !== document.getElementById('f-year').value; // 讀到一半換了年份：不用再讀，也別蓋掉新的進度
+  let lost = 0;
   for (const y of ys) {
-    const list = ((await getJson(`data/${y}/index.json`)) || []).filter((e) => e.truth && !e.hidden && e.label !== 'fake');
+    const list = ((await getAgain(`data/${y}/index.json`)) || []).filter((e) => e.truth && !e.hidden && e.label !== 'fake');
     const missing = list.filter((e) => !eventCache.has(e.eventId));
     let done = 0;
-    // 一起抓，瀏覽器自己會排隊：269 場約 1.5 秒（一批 8 個要等每批最慢的那個，3～10 秒）
-    await Promise.all(missing.map(async (e) => {
-      try { eventCache.set(e.eventId, await getJson(`data/${y}/${e.eventId}.json`)); } catch { eventCache.set(e.eventId, null); }
-      done += 1;
-      document.getElementById('status').textContent = `讀取 ${y} 年事件 ${done}/${missing.length}…`;
+    const waiting = missing.values(); // 大家從同一個隊伍拿：空出一個就補一個，不等整批
+    await Promise.all(Array.from({ length: LOAD_AT_ONCE }, async () => {
+      for (const e of waiting) {
+        if (left()) return;
+        try { eventCache.set(e.eventId, await getAgain(`data/${y}/${e.eventId}.json`)); } catch { lost += 1; }
+        done += 1;
+        if (!left()) document.getElementById('status').textContent = `讀取 ${y} 年事件 ${done}/${missing.length}…`;
+      }
     }));
     for (const e of list) { const ev = eventCache.get(e.eventId); if (ev) out.push({ ...ev, year: y }); }
   }
-  return out;
+  return { events: out, lost };
 }
 
 function filtered(all) {
@@ -311,15 +329,22 @@ async function renderAll(all) {
 
 (async () => {
   try {
-    years = ((await getJson('data/years.json')) || []).sort();
-    coast = await getJson('coast.json').catch(() => null);
+    years = ((await getAgain('data/years.json')) || []).sort();
+    coast = await getAgain('coast.json').catch(() => null);
   } catch { document.getElementById('status').textContent = '還沒有資料'; return; }
   const ys = document.getElementById('f-year');
   ys.replaceChildren(el('option', { value: '', text: '全部' }), ...[...years].reverse().map((y) => el('option', { value: y, text: y })));
   setupMapInteraction();
   renderVersions();
   let all = [];
-  const reload = async () => { all = await loadEvents(ys.value); document.getElementById('status').textContent = ''; await renderAll(all); };
+  const reload = async () => {
+    const year = ys.value;
+    const got = await loadEvents(year);
+    if (year !== ys.value) return; // 換了年份：畫後面那一次的
+    all = got.events;
+    document.getElementById('status').textContent = got.lost ? `有 ${got.lost} 場讀不到，下面的統計沒有算進去；重新整理再試一次。` : '';
+    await renderAll(all);
+  };
   ys.addEventListener('change', reload);
   for (const id of ['f-src', 'f-mag', 'f-depth']) document.getElementById(id).addEventListener('change', () => renderAll(all));
   await reload();

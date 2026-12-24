@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>事件 · HOMO_eew 推算紀錄</title>
-  <link rel="stylesheet" href="site.css?v=1a29dda700c" />
+  <link rel="stylesheet" href="site.css?v=my1ohmax" />
 </head>
 <body>
   <main>
@@ -52,11 +52,11 @@
       <p class="note">以上是程式自動推算的結果，沒有人工檢查；地震資訊請以中央氣象署公布的為準。</p>
     </section>
     <section class="card">
-      <h2 style="font-size:14px;margin:0 0 2px">各站最大加速度</h2>
-      <p class="note" style="margin:0 0 8px">這個事件裡搖最大的前 30 站（震度由 PGA 換算，只是參考）</p>
+      <h2 id="st-title" style="font-size:14px;margin:0 0 2px">各站最大加速度</h2>
+      <p class="note" style="margin:0 0 8px">這個事件裡搖最大的前 30 站（震度照中央氣象署新制，80 gal 以上看 PGV，只是參考）</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>測站</th><th class="r">震央距 km</th><th class="r">PGA gal</th><th class="r">震度</th></tr></thead>
+          <thead><tr><th>測站</th><th class="r">震央距 km</th><th class="r">PGA gal</th><th class="r" id="th-pgv" hidden>PGV cm/s</th><th class="r">震度</th></tr></thead>
           <tbody id="st-rows"></tbody>
         </table>
       </div>
@@ -64,7 +64,7 @@
 
   </main>
   <div class="tooltip" id="tooltip"></div>
-  <script src="site.js?v=1a29dda700c"></script>
+  <script src="site.js?v=my1ohmax"></script>
   <script>renderEvent();</script>
 </body>
 </html>

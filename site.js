@@ -178,7 +178,7 @@ function intensityOf(pga) {
 // ── 震度對比（2026-11-28）：預估／P-Alert 實測／中央氣象署 三張本島鄉鎮色塊圖 ──
 // 做法參考 ExpTech 報告頁的「色塊對比」：用附近測站的實測值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色。
 // - 預估：Core 上傳時用最終報的震源與規模、GMM 算好各鄉鎮代表點的 PGA／PGV（estimate）；中央氣象署新制：4 級以下看 PGA、5 弱以上看 PGV
-// - P-Alert 實測：這個事件各站的最大 PGA（peaks，只有屬於這個事件的站），log PGA 依距離平方反比內插到鄉鎮代表點
+// - P-Alert 實測：這個事件各站的最大 PGA、PGV（peaks，只有屬於這個事件的站），log 值依距離平方反比內插到鄉鎮代表點，震度一樣照新制
 // - 中央氣象署：報告列出的測站震度（truth.stations），震度級依距離平方反比內插
 // 「太遠」的距離：P-Alert 從這批站推（彼此最近距離的第 95 百分位，站密、半徑小）；
 // 中央氣象署固定 CWA_COVER_KM（報告只列有震度的站、通常十幾二十站，第 95 百分位＝最孤立那站的距離，
@@ -188,6 +188,8 @@ const INTENSITY_ORDER = ['0', '1', '2', '3', '4', '5弱', '5強', '6弱', '6強'
 const INTENSITY_COLORS = { 1: '#0047AB', 2: '#00ACEB', 3: '#00FF00', 4: '#FFFF00', '5弱': '#D66B00', '5強': '#C23000', '6弱': '#990000', '6強': '#AD006E', 7: '#6500A8' };
 // 中央氣象署 2020 新制 5 弱以上的 PGV 下限（cm/s）
 const CWA_PGV_THRESHOLDS = [[140, '7'], [80, '6強'], [50, '6弱'], [30, '5強'], [15, '5弱']];
+// 記錄裡的 PGV 記到小數第 2 位，0 當成一格來取 log
+const PGV_STEP = 0.01;
 const SHAKE_COVER_QUANTILE = 0.95;
 // 中央氣象署報告：離最近測站超過這個距離的鄉鎮不上色（2026-12-19 使用者給的參考網站規則）
 const CWA_COVER_KM = 35;
@@ -209,12 +211,18 @@ async function towns() {
   return townTable;
 }
 
-function predictedLabel(pga, pgv) {
+// 新制的震度：不到 80 gal 看 PGA，80 gal 以上看 PGV（跟程式的 newScale 同一套，tests/reportSite.test.cjs 對過）。
+// 沒有 PGV 的（2026-12-24 以前的記錄）只能看 PGA
+const FIVE = INTENSITY_ORDER.indexOf('5弱');
+const rankOf = (x) => INTENSITY_ORDER.indexOf(levelOf(x.pga, x.pgv));
+function levelOf(pga, pgv) {
   const byPga = intensityOf(pga);
-  if (INTENSITY_ORDER.indexOf(byPga) < INTENSITY_ORDER.indexOf('5弱')) return byPga;
+  if (INTENSITY_ORDER.indexOf(byPga) < FIVE || !Number.isFinite(pgv)) return byPga;
   const hit = CWA_PGV_THRESHOLDS.find(([v]) => pgv >= v);
   return hit ? hit[1] : '4';
 }
+// 搖得大的排前面：先比震度；一樣的話，5 弱以上比 PGV、其他比 PGA
+const byShaking = (a, b) => rankOf(b) - rankOf(a) || (rankOf(a) >= FIVE ? (b.pgv ?? 0) - (a.pgv ?? 0) : 0) || b.pga - a.pga;
 
 function coverRadius(points) {
   const nn = points.map((p, i) => points.reduce((m, q, j) => (i === j ? m : Math.min(m, km(p.lat, p.lng, q.lat, q.lng))), Infinity))
@@ -243,7 +251,7 @@ async function renderShakeCompare(ev, fin, st) {
   // 舊記錄（2026-11-28 前）只存了最大的 30 站：不畫實測圖。只有最大的幾站時，雜訊站的大值會被擴散成一大塊假的高震度
   // （20250417 宜蘭近海：新竹山區一站雜訊冒出一塊 5 弱）
   const fake = new Set(FAKE_PEAKS[ev.eventId] || []);
-  const peaks = (ev.peaks || []).filter(([id]) => !fake.has(id)).map(([id, pga]) => ({ s: st.get(id), pga })).filter((x) => x.s && x.pga > 0);
+  const peaks = (ev.peaks || []).filter(([id]) => !fake.has(id)).map(([id, pga, pgv]) => ({ s: st.get(id), pga, pgv })).filter((x) => x.s && x.pga > 0);
   const cwa = (ev.truth?.stations || []).filter((x) => INTENSITY_ORDER.includes(String(x[2])));
   if (!tw.length || (!est && !peaks.length && !cwa.length)) { host.hidden = true; return; }
   // 本島範圍：海岸線外加一點（跟程式右上角預估圖同一塊）
@@ -251,15 +259,16 @@ async function renderShakeCompare(ev, fin, st) {
   const radii = [];
   const labels = [];
   if (est) {
-    const m = new Map(est.towns.map((ti, i) => [ti, predictedLabel(est.pga[i], est.pgv[i])]));
+    const m = new Map(est.towns.map((ti, i) => [ti, levelOf(est.pga[i], est.pgv[i])]));
     labels.push({ title: '預估（GMM）', frame: true, sub: `最終報 M${fix(fin.magnitude)}・${fix(fin.depth, 0)} km`, of: (i) => m.get(i) });
   }
   if (peaks.length) {
     const pts = peaks.map((x) => ({ lat: x.s.lat, lng: x.s.lon, v: Math.log10(x.pga) }));
+    const speeds = peaks.filter((x) => Number.isFinite(x.pgv)).map((x) => ({ lat: x.s.lat, lng: x.s.lon, v: Math.log10(Math.max(x.pgv, PGV_STEP)) }));
     const radius = coverRadius(pts);
     if (fake.size) radii.push(`排除 ${fake.size} 站測試假資料`);
     radii.push(`P-Alert ${fix(radius)} km（站距的第 95 百分位）`);
-    labels.push({ title: 'P-Alert 實測', sub: `${peaks.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : intensityOf(10 ** v); } });
+    labels.push({ title: 'P-Alert 實測', sub: `${peaks.length} 站`, of: (i) => { const [v, s] = [pts, speeds].map((p) => idw(tw[i].c[0], tw[i].c[1], p, radius)); return v == null ? null : levelOf(10 ** v, s == null ? undefined : 10 ** s); } });
   }
   if (cwa.length) {
     const pts = cwa.map(([lat, lng, l]) => ({ lat, lng, v: INTENSITY_ORDER.indexOf(String(l)) }));
@@ -317,17 +326,20 @@ async function renderShakeCompare(ev, fin, st) {
     if (ev.truth) root.append(star(ev.truth.lat, ev.truth.lng));
     grid.append(el('section', { class: 'card shake-card' }, el('h2', { text: L.title }), el('p', { class: 'desc', text: L.sub }), root));
   }
+  const noSpeed = peaks.filter((x) => INTENSITY_ORDER.indexOf(intensityOf(x.pga)) >= FIVE && !Number.isFinite(x.pgv)).length;
   const legend = el('div', { class: 'legend-inline shake-legend' }, el('span', { class: 'muted', text: '震度' }),
     ...INTENSITY_ORDER.slice(1).map((l) => el('span', { class: 'key' }, el('span', { class: 'shake-swatch', style: `background:${INTENSITY_COLORS[l]}` }), l)),
     el('span', { class: 'key' }, el('span', { class: 'shake-swatch', style: 'background:var(--shake-empty)' }), '0／附近沒有測站'),
     el('span', { class: 'key', text: '× 推算震央' }), ev.truth ? el('span', { class: 'key', text: '★ 中央氣象署震央' }) : null);
   host.replaceChildren(
     el('h2', { style: 'font-size:16px;margin:0 0 6px', text: '震度對比' }),
-    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由 ExpTech YuYu1015 的地動模型（GMM）算出，只是推算。` }),
+    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由 ExpTech YuYu1015 的地動模型（GMM）算出，只是推算。震度都照中央氣象署新制，80 gal 以上看速度${noSpeed ? `（P-Alert 有 ${noSpeed} 站沒有速度資料，只能看加速度）` : ''}。` }),
     legend, grid);
   host.hidden = false;
 }
 
+// 測站表列幾站
+const TOP_STATIONS = 30;
 // 穩定度：從第幾報起，之後每一報都在最終報附近（震央 5 km、深度 10 km、規模 0.3 內）。回傳那一報（沒有就 null）
 const STABLE = { km: 5, depth: 10, mag: 0.3 };
 function stableFrom(reps, fin) {
@@ -377,7 +389,9 @@ async function renderEvent() {
   vbox.hidden = false;
 
   const st = await stations();
-  const top = (ev.topStations || []).map(([id, pga]) => ({ id, pga, info: st.get(id) }));
+  // 搖最大的幾站：有速度的記錄從全部站裡挑（加速度最大的 30 站不一定都是搖最大的），沒有的用記錄裡存好的 30 站
+  const hasSpeed = (ev.peaks || []).some((x) => Number.isFinite(x[2]));
+  const top = ((hasSpeed ? ev.peaks : ev.topStations) || []).map(([id, pga, pgv]) => ({ id, pga, pgv, info: st.get(id) })).sort(byShaking).slice(0, TOP_STATIONS);
   const dist = (x) => (x.info ? km(fin.lat, fin.lng, x.info.lat, x.info.lon) : NaN);
   const nearest = top.map(dist).filter(Number.isFinite).reduce((a, b) => Math.min(a, b), Infinity);
   const maxSt = top[0];
@@ -411,7 +425,7 @@ async function renderEvent() {
       stat('最終推算', Number.isFinite(fin.magnitude) ? `M ${fix(fin.magnitude)}・${Math.round(fin.depth)} km` : `${Math.round(fin.depth)} km`, `${fix(fin.lat, 2)}, ${fix(fin.lng, 2)}・發震 ${fmtTime(fin.originMs)}`),
       stat('穩定', stableText, stableSub),
       stat('證據', `${fin.stations ?? '—'} 站`, `${Number.isFinite(nearest) ? `最近觸發站 ${fix(nearest)} km・` : ''}P ${fin.phaseP ?? '—'}・S ${fin.phaseS ?? '—'}`),
-      stat('最大震度', maxSt ? intensityOf(maxSt.pga) : '—', maxSt ? `${maxSt.info ? `${maxSt.info.area} ${maxSt.info.name}` : maxSt.id} ${fix(maxSt.pga)} gal` : ''),
+      stat('最大震度', maxSt ? levelOf(maxSt.pga, maxSt.pgv) : '—', maxSt ? `${maxSt.info ? `${maxSt.info.area} ${maxSt.info.name}` : maxSt.id} ${fix(maxSt.pga)} gal${Number.isFinite(maxSt.pgv) ? `・${fix(maxSt.pgv, 2)} cm/s` : ''}` : ''),
       stat('第一報', `觸發後 ${fix(first.sinceFirstS, 0)} 秒`, Number.isFinite(first.lat) ? `離最終報 ${fix(km(first.lat, first.lng, fin.lat, fin.lng))} km` : '')
     );
   }
@@ -457,12 +471,15 @@ async function renderEvent() {
     points: reps.map((r) => pt(r, r.stations, `${r.stations} 站（P ${r.phaseP}・S ${r.phaseS}・O ${r.phaseO}）`)), yUnit: '站', yMin: 0, yFloorSpan: 5
   });
 
-  // 測站觀測
+  // 測站觀測：沒有速度的記錄不多一欄
+  document.getElementById('st-title').textContent = hasSpeed ? '各站最大加速度、速度' : '各站最大加速度';
+  document.getElementById('th-pgv').hidden = !hasSpeed;
   document.getElementById('st-rows').replaceChildren(...(top.length ? top.map((x) => el('tr', {},
     el('td', { text: x.info ? `${x.info.area} ${x.info.name}` : x.id }),
     el('td', { class: 'r', text: fix(dist(x)) }),
     el('td', { class: 'r', text: fix(x.pga, 2) }),
-    el('td', { class: 'r', text: intensityOf(x.pga) })
+    hasSpeed ? el('td', { class: 'r', text: fix(x.pgv, 2) }) : null,
+    el('td', { class: 'r', text: levelOf(x.pga, x.pgv) })
   )) : [el('tr', {}, el('td', { colspan: '4', class: 'muted', text: '這筆記錄沒有測站資料（較早的版本）' }))]));
 
   // 每一報

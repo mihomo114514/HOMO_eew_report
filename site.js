@@ -221,8 +221,9 @@ function levelOf(pga, pgv) {
   const hit = CWA_PGV_THRESHOLDS.find(([v]) => pgv >= v);
   return hit ? hit[1] : '4';
 }
-// 搖得大的排前面：先比震度；一樣的話，5 弱以上比 PGV、其他比 PGA
-const byShaking = (a, b) => rankOf(b) - rankOf(a) || (rankOf(a) >= FIVE ? (b.pgv ?? 0) - (a.pgv ?? 0) : 0) || b.pga - a.pga;
+// 搖得大的排前面：先比震度；一樣的話，80 gal 以上的比 PGV（排在不到 80 gal 的前面）、其他比 PGA
+const speedOf = (x) => (INTENSITY_ORDER.indexOf(intensityOf(x.pga)) >= FIVE ? x.pgv ?? 0 : -1);
+const byShaking = (a, b) => rankOf(b) - rankOf(a) || speedOf(b) - speedOf(a) || b.pga - a.pga;
 
 function coverRadius(points) {
   const nn = points.map((p, i) => points.reduce((m, q, j) => (i === j ? m : Math.min(m, km(p.lat, p.lng, q.lat, q.lng))), Infinity))

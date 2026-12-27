@@ -179,7 +179,8 @@ function intensityOf(pga) {
 // 做法參考 ExpTech 報告頁的「色塊對比」：用附近測站的實測值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色。
 // - 預估：Core 上傳時用最終報的震源與規模、地動模型（GMM）算好各鄉鎮的 PGA／PGV（estimate，model 是哪個模型算的）；中央氣象署新制：4 級以下看 PGA、5 弱以上看 PGV
 // - P-Alert 實測：這個事件各站的最大 PGA、PGV（peaks，只有屬於這個事件的站），log 值依距離平方反比內插到鄉鎮代表點，震度一樣照新制
-// - 中央氣象署：報告列出的測站震度（truth.stations），震度級依距離平方反比內插
+// - 中央氣象署：報告列出的測站震度（truth.stations）。鄉鎮裡有測站的照最大的那一站，沒有的才用附近的內插（震度級依距離平方反比）。
+//   2026-12-27 以前全部用內插：20261227215613ok8 花蓮縣鳳林鎮那一站 3 級，跟旁邊 2 級、1 級的平均成 2 級；273 場裡 69 場的圖比報告低
 // 「太遠」的距離：P-Alert 從這批站推（彼此最近距離的第 95 百分位，站密、半徑小）；
 // 中央氣象署固定 CWA_COVER_KM（報告只列有震度的站、通常十幾二十站，第 95 百分位＝最孤立那站的距離，
 // 2026-12-14 09:23 東部海域 19 站被彰化一站撐到 64 km、塗滿 200 個鄉鎮）
@@ -245,6 +246,22 @@ function idw(lat, lng, points, radius) {
   return sw > 0 ? sv / sw : null;
 }
 
+// 這個位置在哪個鄉鎮（tw 的第幾個；都不在＝-1）
+const townAt = (lat, lng, tw) => tw.findIndex((t) => t.p.reduce((odd, ring) => ring.reduce((c, [x1, y1], i) => {
+  const [x2, y2] = ring.at(i - 1);
+  return (y1 > lat) !== (y2 > lat) && lng < ((x2 - x1) * (lat - y1)) / (y2 - y1) + x1 ? !c : c;
+}, odd), false));
+
+// 各鄉鎮的值：裡面有測站的＝最大的那一站，沒有的用附近的內插。points 同 idw；回傳 (第幾個鄉鎮) => 值或 null
+function townValues(points, tw, radius) {
+  const inside = new Map();
+  for (const p of points) {
+    const i = townAt(p.lat, p.lng, tw);
+    if (i >= 0) inside.set(i, Math.max(inside.get(i) ?? 0, p.v));
+  }
+  return (i) => inside.get(i) ?? idw(tw[i].c[0], tw[i].c[1], points, radius);
+}
+
 async function renderShakeCompare(ev, fin, st) {
   const host = document.getElementById('shake');
   if (!host) return;
@@ -275,8 +292,9 @@ async function renderShakeCompare(ev, fin, st) {
   if (cwa.length) {
     const pts = cwa.map(([lat, lng, l]) => ({ lat, lng, v: INTENSITY_ORDER.indexOf(String(l)) }));
     const radius = CWA_COVER_KM;
+    const level = townValues(pts, tw, radius);
     radii.push(`中央氣象署 ${fix(radius, 0)} km`);
-    labels.push({ title: '中央氣象署報告', frame: true, sub: `${cwa.length} 站`, of: (i) => { const v = idw(tw[i].c[0], tw[i].c[1], pts, radius); return v == null ? null : INTENSITY_ORDER[Math.round(v)]; } });
+    labels.push({ title: '中央氣象署報告', frame: true, sub: `${cwa.length} 站`, of: (i) => { const v = level(i); return v == null ? null : INTENSITY_ORDER[Math.round(v)]; } });
   }
   const paths = tw.map((t) => t.p.map((ring) => ring.map(([lng, lat], k) => { const [x, y] = shakeProj(lng, lat); return `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`; }).join('') + 'Z').join(''));
   const [fx0, fy0] = shakeProj(119.95, 25.4); const [fx1, fy1] = shakeProj(122.1, 21.85);
@@ -335,7 +353,7 @@ async function renderShakeCompare(ev, fin, st) {
     el('span', { class: 'key', text: '× 推算震央' }), ev.truth ? el('span', { class: 'key', text: '★ 中央氣象署震央' }) : null);
   host.replaceChildren(
     el('h2', { style: 'font-size:16px;margin:0 0 6px', text: '震度對比' }),
-    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由${estimatedBy(est)}算出，只是推算。震度都照中央氣象署新制，80 gal 以上看速度${noSpeed ? `（P-Alert 有 ${noSpeed} 站沒有速度資料，只能看加速度）` : ''}。` }),
+    el('p', { class: 'note', text: `P-Alert 實測：用附近測站的值推估各鄉鎮震度（越近的測站影響越大）。中央氣象署報告：有測站的鄉鎮照最大的那一站，沒有的用附近測站推估。離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由${estimatedBy(est)}算出，只是推算。震度都照中央氣象署新制，80 gal 以上看速度${noSpeed ? `（P-Alert 有 ${noSpeed} 站沒有速度資料，只能看加速度）` : ''}。` }),
     legend, grid);
   host.hidden = false;
 }

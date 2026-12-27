@@ -177,12 +177,13 @@ function intensityOf(pga) {
 
 // ── 震度對比（2026-11-28）：預估／P-Alert 實測／中央氣象署 三張本島鄉鎮色塊圖 ──
 // 做法參考 ExpTech 報告頁的「色塊對比」：用附近測站的實測值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色。
-// - 預估：Core 上傳時用最終報的震源與規模、GMM 算好各鄉鎮代表點的 PGA／PGV（estimate）；中央氣象署新制：4 級以下看 PGA、5 弱以上看 PGV
+// - 預估：Core 上傳時用最終報的震源與規模、地動模型（GMM）算好各鄉鎮的 PGA／PGV（estimate，model 是哪個模型算的）；中央氣象署新制：4 級以下看 PGA、5 弱以上看 PGV
 // - P-Alert 實測：這個事件各站的最大 PGA、PGV（peaks，只有屬於這個事件的站），log 值依距離平方反比內插到鄉鎮代表點，震度一樣照新制
 // - 中央氣象署：報告列出的測站震度（truth.stations），震度級依距離平方反比內插
 // 「太遠」的距離：P-Alert 從這批站推（彼此最近距離的第 95 百分位，站密、半徑小）；
 // 中央氣象署固定 CWA_COVER_KM（報告只列有震度的站、通常十幾二十站，第 95 百分位＝最孤立那站的距離，
 // 2026-12-14 09:23 東部海域 19 站被彰化一站撐到 64 km、塗滿 200 個鄉鎮）
+const estimatedBy = (est) => (est?.model === 'gmm-yuyu1015' ? 'ExpTech YuYu1015 的地動模型（GMM）' : '自訓練的地動模型（GMM，用 P-Alert 的紀錄練的）');
 const INTENSITY_ORDER = ['0', '1', '2', '3', '4', '5弱', '5強', '6弱', '6強', '7'];
 // 震度顏色：跟程式的震度圖示同一組（static/震度圖案新）
 const INTENSITY_COLORS = { 1: '#0047AB', 2: '#00ACEB', 3: '#00FF00', 4: '#FFFF00', '5弱': '#D66B00', '5強': '#C23000', '6弱': '#990000', '6強': '#AD006E', 7: '#6500A8' };
@@ -334,7 +335,7 @@ async function renderShakeCompare(ev, fin, st) {
     el('span', { class: 'key', text: '× 推算震央' }), ev.truth ? el('span', { class: 'key', text: '★ 中央氣象署震央' }) : null);
   host.replaceChildren(
     el('h2', { style: 'font-size:16px;margin:0 0 6px', text: '震度對比' }),
-    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由 ExpTech YuYu1015 的地動模型（GMM）算出，只是推算。震度都照中央氣象署新制，80 gal 以上看速度${noSpeed ? `（P-Alert 有 ${noSpeed} 站沒有速度資料，只能看加速度）` : ''}。` }),
+    el('p', { class: 'note', text: `實測與報告：用附近測站的值推估各鄉鎮震度（越近的測站影響越大），離最近測站太遠的鄉鎮不上色（${radii.join('、')}）。預估：用最終報的震源與規模，由${estimatedBy(est)}算出，只是推算。震度都照中央氣象署新制，80 gal 以上看速度${noSpeed ? `（P-Alert 有 ${noSpeed} 站沒有速度資料，只能看加速度）` : ''}。` }),
     legend, grid);
   host.hidden = false;
 }
